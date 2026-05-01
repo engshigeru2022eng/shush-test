@@ -1,0 +1,707 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+<title>ReCODE Inflammation Screener</title>
+<link rel="manifest" href="manifest.webmanifest" />
+<meta name="theme-color" content="#0a0e14" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="ReCODE" />
+<link rel="apple-touch-icon" href="icon-180.png" />
+<style>
+  :root { color-scheme: dark; }
+  html, body, #root { margin: 0; padding: 0; background: #0a0e14; min-height: 100vh; }
+  body {
+    font-family: 'Noto Sans JP', 'Hiragino Sans', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif;
+    color: #e2e8f0;
+    -webkit-font-smoothing: antialiased;
+    -webkit-tap-highlight-color: transparent;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  input, button, select { font: inherit; }
+  input, button { font-size: 16px; }
+  button { -webkit-appearance: none; appearance: none; }
+  a { color: inherit; }
+  header { padding-top: calc(14px + env(safe-area-inset-top)) !important; }
+  main { padding-bottom: calc(48px + env(safe-area-inset-bottom)) !important; }
+</style>
+<script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel" data-presets="react">
+const { useState } = React;
+
+// ============================================================
+// COLORS
+// ============================================================
+const COLORS = {
+  bg: "#0a0e14", card: "#111827", border: "#1e2d40",
+  accent: "#00c6ff", accent2: "#f97316",
+  warn: "#facc15", ok: "#22c55e", ng: "#ef4444",
+  text: "#e2e8f0", subtext: "#94a3b8",
+  type1: "#ef4444", type15: "#f97316", type2: "#a78bfa", type3: "#00b4a0",
+  required: "#ef4444", important: "#f97316", optional: "#64748b",
+};
+
+// ============================================================
+// MARKERS（Task1: tierフラグ追加済み）
+// ============================================================
+const MARKERS = [
+  { id: "hsCRP", label: "hsCRP（高感度CRP）", unit: "mg/L", normal: "< 1.0",
+    description: "C反応蛋白質。全身性炎症の鋭敏なマーカー。",
+    options: ["< 1.0（正常）", "1.0〜3.0（境界）", "> 3.0（高値）"],
+    tier: "required" },
+  { id: "albumin_globulin", label: "アルブミン/グロブリン比", unit: "", normal: "> 1.5",
+    description: "炎症時はグロブリンが増加し比率が低下する。",
+    options: ["> 1.5（正常）", "1.2〜1.5（境界）", "< 1.2（低値）"],
+    tier: "important" },
+  { id: "IL6", label: "IL-6（インターロイキン-6）", unit: "pg/mL", normal: "< 3.0",
+    description: "炎症性サイトカイン。組織障害・感染で急上昇。",
+    options: ["< 3.0（正常）", "3.0〜10（境界）", "> 10（高値）"],
+    tier: "important" },
+  { id: "TNFa", label: "TNF-α（腫瘍壊死因子α）", unit: "pg/mL", normal: "< 8.1",
+    description: "免疫応答・神経炎症に関与する炎症性サイトカイン。",
+    options: ["< 8.1（正常）", "8.1〜15（境界）", "> 15（高値）"],
+    tier: "optional" },
+  { id: "homocysteine", label: "ホモシステイン", unit: "μmol/L", normal: "< 10",
+    description: "血管障害・神経毒性。B12/葉酸不足で上昇。",
+    options: ["< 10（正常）", "10〜15（境界）", "> 15（高値）"],
+    tier: "required" },
+  { id: "insulin_resistance", label: "インスリン抵抗性", unit: "", normal: "なし",
+    description: "空腹時インスリン高値・HbA1c↑が示唆。Type1.5の共通因子。",
+    options: ["なし（正常）", "境界域あり", "あり（明確）"],
+    tier: "required" },
+  { id: "metabolic_hormone", label: "代謝ホルモン異常", unit: "", normal: "なし",
+    description: "甲状腺・副腎・性ホルモンの乱れ。炎症を増悪させる。",
+    options: ["なし（正常）", "軽度異常あり", "明確な異常あり"],
+    tier: "optional" },
+  { id: "vitD", label: "ビタミンD", unit: "ng/mL", normal: "> 50",
+    description: "神経保護・免疫調整。低値でBDNF産生が低下する。",
+    options: ["> 50（正常）", "30〜50（境界）", "< 30（低値）"],
+    type: "type2", tier: "required" },
+  { id: "b12", label: "ビタミンB12", unit: "pg/mL", normal: "> 500",
+    description: "神経髄鞘の維持に必須。低値で認知機能低下リスク上昇。",
+    options: ["> 500（正常）", "300〜500（境界）", "< 300（低値）"],
+    type: "type2", tier: "important" },
+  { id: "zinc", label: "亜鉛", unit: "μg/dL", normal: "> 90",
+    description: "シナプス機能・抗酸化に関与。慢性的不足で神経障害リスク。",
+    options: ["> 90（正常）", "70〜90（境界）", "< 70（低値）"],
+    type: "type2", tier: "optional" },
+  { id: "hormone_type2", label: "性ホルモン・甲状腺ホルモン", unit: "", normal: "正常範囲内",
+    description: "エストロゲン・テストステロン・TSH・FT3の低下。神経栄養因子を減少させる。",
+    options: ["正常（異常なし）", "軽度低下あり", "明確な低下あり"],
+    type: "type2", tier: "required" },
+  { id: "bdnf", label: "BDNF（脳由来神経栄養因子）", unit: "pg/mL", normal: "> 8000",
+    description: "神経の生存・成長を支える。運動・睡眠・ケトン体で増加。",
+    options: ["> 8000（正常）", "5000〜8000（境界）", "< 5000（低値）"],
+    type: "type2", tier: "optional" },
+  // ── Task6追加: Type3（カビ毒型）マーカー ──
+  { id: "C4a", label: "C4a（補体4a）", unit: "ng/mL", normal: "< 2830",
+    description: "Type3（カビ毒型）の中核マーカー。CIRS診断の主要指標。",
+    options: ["< 2830（正常）", "2830〜4000（軽度上昇）", "> 4000（高値）"],
+    type: "type3", tier: "required" },
+  { id: "TGF_beta1", label: "TGF-β1", unit: "pg/mL", normal: "< 2380",
+    description: "CIRS診断の主要指標。2380pg/mL未満が正常。",
+    options: ["< 2380（正常）", "2380〜3500（軽度上昇）", "> 3500（高値）"],
+    type: "type3", tier: "required" },
+  { id: "MSH", label: "MSH（メラノサイト刺激ホルモン）", unit: "pg/mL", normal: "25〜81",
+    description: "CIRS・カビ毒曝露の指標。低値が異常。",
+    options: ["25〜81（正常）", "< 25（低値・異常）"],
+    type: "type3", tier: "required" },
+  { id: "HLA_DR_DQ", label: "HLA-DR/DQ", unit: "", normal: "傾向なし",
+    description: "CIRSへの遺伝的感受性。傾向なしが正常。",
+    options: ["傾向なし（正常）", "感受性あり"],
+    type: "type3", tier: "important" },
+  { id: "mycotoxin_urine", label: "尿中マイコトキシン", unit: "", normal: "陰性",
+    description: "トリコテセン類・オフラトキシンA・アフラトキシン・グリオトキシン誘導体。各陰性が正常。",
+    options: ["陰性（正常）", "1〜2項目陽性", "3項目以上陽性"],
+    type: "type3", tier: "important" },
+];
+
+const MARKERS_TYPE1    = MARKERS.filter(m => m.type !== "type2" && m.type !== "type3");
+const MARKERS_TYPE2    = MARKERS.filter(m => m.type === "type2");
+const MARKERS_TYPE3    = MARKERS.filter(m => m.type === "type3"); // Task6追加
+const MARKERS_REQUIRED = MARKERS.filter(m => m.tier === "required");
+const MARKERS_IMPORTANT= MARKERS.filter(m => m.tier === "important");
+const MARKERS_OPTIONAL = MARKERS.filter(m => m.tier === "optional");
+
+// ============================================================
+// judgeInflammation（Task2: tier重み付き完全版）
+// ============================================================
+const TIER_WEIGHT = { required: 2.0, important: 1.5, optional: 1.0 };
+
+function calcCoverage(markers, answers) {
+  const result = {
+    required:  { entered: 0, total: 0 },
+    important: { entered: 0, total: 0 },
+    optional:  { entered: 0, total: 0 },
+  };
+  markers.forEach(m => {
+    const tier = m.tier || "optional";
+    result[tier].total++;
+    const val = answers[m.id];
+    if (val !== null && val !== undefined && val !== "skip") result[tier].entered++;
+  });
+  return result;
+}
+
+function calcConfidence(coverage) {
+  const { required: r, important: i, optional: o } = coverage;
+  const rRatio = r.total > 0 ? r.entered / r.total : 1;
+  const iRatio = i.total > 0 ? i.entered / i.total : 1;
+  const oRatio = o.total > 0 ? o.entered / o.total : 1;
+  return Math.round((rRatio * 0.6 + iRatio * 0.3 + oRatio * 0.1) * 100);
+}
+
+function calcTierScore(markerIds, answers, markersMap) {
+  let score = 0, maxScore = 0;
+  markerIds.forEach(id => {
+    const m = markersMap[id];
+    if (!m) return;
+    const weight = TIER_WEIGHT[m.tier || "optional"];
+    maxScore += 2 * weight;
+    const val = answers[id];
+    if (val === null || val === undefined || val === "skip") return;
+    if (val >= 2) score += 2 * weight;
+    else if (val === 1) score += 1 * weight;
+  });
+  return { score, maxScore };
+}
+
+function judgeInflammation(answers, patientAge, apoe4) {
+  const markersMap = {};
+  MARKERS.forEach(m => { markersMap[m.id] = m; });
+
+  const coverageAll   = calcCoverage(MARKERS, answers);
+  const coverageType1 = calcCoverage(MARKERS_TYPE1, answers);
+  const coverageType2 = calcCoverage(MARKERS_TYPE2, answers);
+  const confidence    = calcConfidence(coverageAll);
+
+  const missingRequired = MARKERS
+    .filter(m => (m.tier || "optional") === "required")
+    .filter(m => { const v = answers[m.id]; return v === null || v === undefined || v === "skip"; })
+    .map(m => m.label);
+
+  const requiredMarkers = MARKERS.filter(m => (m.tier || "optional") === "required");
+  const enteredRequired = requiredMarkers.filter(m => {
+    const v = answers[m.id];
+    return v !== null && v !== undefined && v !== "skip";
+  });
+
+  if (enteredRequired.length === 0) {
+    return {
+      inflammScore: 0, type1Score: 0, type2Score: 0,
+      isType1: false, isType15: false, isType2: false,
+      isType3: false, type3Score: 0, type3ScoreNorm: 0, type3Max: 0,
+      severity: "unknown", confidence: 0,
+      coverageAll, coverageType1, coverageType2,
+      missingRequired, insufficientData: true, scores: {},
+    };
+  }
+
+  const TYPE1_IDS = ["hsCRP","albumin_globulin","IL6","TNFa","homocysteine","insulin_resistance","metabolic_hormone"];
+  const { score: type1Score, maxScore: type1Max } = calcTierScore(TYPE1_IDS, answers, markersMap);
+  const insulinFlag = (answers["insulin_resistance"] ?? null) >= 2;
+
+  const TYPE2_IDS = ["vitD","b12","zinc","hormone_type2","bdnf"];
+  const { score: type2Score, maxScore: type2Max } = calcTierScore(TYPE2_IDS, answers, markersMap);
+
+  const allIds = MARKERS.map(m => m.id);
+  const { score: inflammScore } = calcTierScore(allIds, answers, markersMap);
+
+  const isType15 = insulinFlag && type1Score >= 4.0;
+  const isType1  = !isType15  && type1Score >= 4.0;
+
+  const isLateOnset = parseInt(patientAge, 10) >= 65;
+  const noAPOE4     = apoe4 === "なし (ε3/ε3)";
+  const isType2     = !isType1 && !isType15 && type2Score >= 3.0 && (isLateOnset || noAPOE4);
+
+  // ── Task6追加: Type3判定ロジック ──
+  const TYPE3_IDS = ["C4a", "TGF_beta1", "MSH", "HLA_DR_DQ", "mycotoxin_urine"];
+  const { score: type3Score, maxScore: type3Max } = calcTierScore(TYPE3_IDS, answers, markersMap);
+  const type3RequiredIds = ["C4a", "TGF_beta1", "MSH"];
+  const type3RequiredHigh = type3RequiredIds.some(id => (answers[id] ?? null) >= 2);
+  const isType3 = type3RequiredHigh && type3Score > 4.0; // required1件のみ(4.0pt)では不十分
+  const type3ScoreNorm = type3Max > 0 ? Math.round((type3Score / type3Max) * 100) : 0;
+
+  const severity = inflammScore >= 10 ? "high" : inflammScore >= 5 ? "moderate" : "low";
+  const type1ScoreNorm = type1Max > 0 ? Math.round((type1Score / type1Max) * 100) : 0;
+  const type2ScoreNorm = type2Max > 0 ? Math.round((type2Score / type2Max) * 100) : 0;
+
+  return {
+    inflammScore, type1Score, type1ScoreNorm, type1Max,
+    type2Score, type2ScoreNorm, type2Max,
+    isType3, type3Score, type3ScoreNorm, type3Max,
+    isType1, isType15, isType2, severity, confidence,
+    coverageAll, coverageType1, coverageType2,
+    missingRequired, insufficientData: false, scores: answers,
+  };
+}
+
+// ============================================================
+// STYLES
+// ============================================================
+const styles = {
+  wrap:        { maxWidth: 480, margin: "0 auto", padding: "0 16px" },
+  header:      { background: "#0a0e14", borderBottom: "1px solid #1e2d40", padding: "20px 16px 14px", position: "sticky", top: 0, zIndex: 10 },
+  headerTitle: { fontSize: 17, fontWeight: 700, color: COLORS.accent, margin: 0 },
+  headerSub:   { fontSize: 12, color: COLORS.subtext, margin: "2px 0 0" },
+  stepBar:     { display: "flex", gap: 4, margin: "12px 0 0" },
+  stepDot:     (active, done) => ({
+    flex: 1, height: 4, borderRadius: 2,
+    background: done ? COLORS.ok : active ? COLORS.accent : "#1e2d40",
+    transition: "background 0.3s",
+  }),
+  main:        { padding: "20px 0 32px" },
+  card:        { background: "#111827", border: "1px solid #1e2d40", borderRadius: 14, padding: "16px", marginBottom: 12 },
+  label:       { fontSize: 13, color: COLORS.subtext, marginBottom: 6 },
+  h2:          { fontSize: 16, fontWeight: 700, color: COLORS.text, margin: "0 0 4px" },
+  desc:        { fontSize: 12, color: COLORS.subtext, margin: "0 0 10px", lineHeight: 1.5 },
+  optRow:      { display: "flex", flexDirection: "column", gap: 6 },
+  optBtn:      (selected, color) => ({
+    padding: "10px 14px", borderRadius: 10, border: `1px solid ${selected ? color : "#1e2d40"}`,
+    background: selected ? `${color}22` : "transparent",
+    color: selected ? color : COLORS.text,
+    fontSize: 14, textAlign: "left", cursor: "pointer", transition: "all 0.15s",
+  }),
+  nextBtn:     { width: "100%", padding: "14px", borderRadius: 12, border: "none",
+    background: COLORS.accent, color: "#000", fontSize: 16, fontWeight: 700, cursor: "pointer", marginTop: 16 },
+  skipAllBtn:  { width: "100%", padding: "10px", borderRadius: 10, border: `1px solid #1e2d40`,
+    background: "transparent", color: COLORS.subtext, fontSize: 13, cursor: "pointer", marginTop: 8, marginBottom: 4 },
+  backBtn:     { background: "transparent", border: "none", color: COLORS.subtext, fontSize: 13, cursor: "pointer", padding: "8px 0", marginTop: 4 },
+  sectionHeader: (color) => ({
+    display: "flex", alignItems: "center", gap: 8, marginBottom: 12,
+    paddingBottom: 8, borderBottom: `1px solid ${color}44`,
+  }),
+  sectionIcon: { fontSize: 20 },
+  sectionTitle: (color) => ({ fontSize: 15, fontWeight: 700, color, margin: 0 }),
+  sectionSub:  { fontSize: 12, color: COLORS.subtext, margin: "2px 0 0" },
+  badge:       (color) => ({
+    display: "inline-block", fontSize: 10, fontWeight: 700,
+    padding: "2px 6px", borderRadius: 4, marginLeft: 6,
+    background: `${color}33`, color, border: `1px solid ${color}55`,
+  }),
+  coverageBar: { background: "#1e2d40", borderRadius: 8, padding: "10px 12px", marginBottom: 12 },
+  coverageRow: { display: "flex", alignItems: "center", gap: 8, marginBottom: 4 },
+  coverageLabel: { fontSize: 11, color: COLORS.subtext, width: 56 },
+  barTrack:    { flex: 1, height: 6, background: "#0a0e14", borderRadius: 3, overflow: "hidden" },
+  barFill:     (pct, color) => ({ width: `${pct}%`, height: "100%", background: color, borderRadius: 3, transition: "width 0.4s" }),
+  coveragePct: { fontSize: 11, color: COLORS.subtext, width: 32, textAlign: "right" },
+  resultCard:  { background: "#111827", border: "1px solid #1e2d40", borderRadius: 14, padding: 20, marginBottom: 12 },
+  typeLabel:   (color) => ({ fontSize: 22, fontWeight: 800, color, margin: "4px 0" }),
+  typeDesc:    { fontSize: 13, color: COLORS.subtext, lineHeight: 1.6, margin: "8px 0" },
+  scoreBar:    { height: 8, borderRadius: 4, background: "#1e2d40", overflow: "hidden", margin: "6px 0 12px" },
+  scoreFill:   (pct, color) => ({ width: `${pct}%`, height: "100%", background: color, borderRadius: 4, transition: "width 0.5s" }),
+  warnBox:     { background: "#facc1522", border: "1px solid #facc1544", borderRadius: 10, padding: "10px 14px", marginBottom: 10, fontSize: 13, color: COLORS.warn },
+  nextStepItem:{ padding: "6px 0", borderBottom: "1px solid #1e2d40", fontSize: 13, color: COLORS.text },
+  // ── Task5: アコーディオン用スタイル ──
+  accordionCollapsed: {
+    background: "rgba(255,255,255,0.04)",
+    border: "1px dashed rgba(255,255,255,0.15)",
+    borderRadius: 10, padding: "16px 20px", marginBottom: 12, textAlign: "center",
+  },
+  accordionHint: { fontSize: 13, color: COLORS.subtext, margin: "0 0 12px 0" },
+  accordionExpandBtn: {
+    background: "rgba(255,255,255,0.08)", border: "1px solid rgba(255,255,255,0.2)",
+    borderRadius: 8, color: COLORS.subtext, padding: "8px 20px",
+    fontSize: 13, cursor: "pointer", width: "100%",
+  },
+  accordionCollapseBtn: {
+    background: "transparent", border: "none", color: COLORS.subtext,
+    fontSize: 12, cursor: "pointer", padding: "6px 0",
+    display: "block", width: "100%", textAlign: "center", marginTop: 8,
+  },
+  inputField:  { width: "100%", padding: "10px 12px", background: "#0a0e14", border: "1px solid #1e2d40",
+    borderRadius: 8, color: COLORS.text, fontSize: 14, boxSizing: "border-box" },
+  selectField: { width: "100%", padding: "10px 12px", background: "#0a0e14", border: "1px solid #1e2d40",
+    borderRadius: 8, color: COLORS.text, fontSize: 14, boxSizing: "border-box", appearance: "none" },
+};
+
+// ============================================================
+// COMPONENTS
+// ============================================================
+
+function TierBadge({ tier }) {
+  const map = { required: ["⭐ 必須", COLORS.required], important: ["🔶 重要", COLORS.important], optional: ["▽ 補助", COLORS.optional] };
+  const [label, color] = map[tier] || ["", "#888"];
+  return <span style={styles.badge(color)}>{label}</span>;
+}
+
+function StepHeader({ icon, title, subtitle, color }) {
+  return (
+    <div style={styles.sectionHeader(color)}>
+      <span style={styles.sectionIcon}>{icon}</span>
+      <div>
+        <p style={styles.sectionTitle(color)}>{title}</p>
+        {subtitle && <p style={styles.sectionSub}>{subtitle}</p>}
+      </div>
+    </div>
+  );
+}
+
+function CoverageBar({ markers, answers }) {
+  const cov = calcCoverage(markers, answers);
+  const tiers = [
+    { key: "required",  label: "必須", color: COLORS.required },
+    { key: "important", label: "重要", color: COLORS.important },
+    { key: "optional",  label: "補助", color: COLORS.optional },
+  ];
+  return (
+    <div style={styles.coverageBar}>
+      {tiers.filter(t => cov[t.key].total > 0).map(t => {
+        const pct = Math.round((cov[t.key].entered / cov[t.key].total) * 100);
+        return (
+          <div key={t.key} style={styles.coverageRow}>
+            <span style={styles.coverageLabel}>{t.label}</span>
+            <div style={styles.barTrack}><div style={styles.barFill(pct, t.color)} /></div>
+            <span style={styles.coveragePct}>{cov[t.key].entered}/{cov[t.key].total}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function MarkerCard({ marker, value, onChange }) {
+  const tierColor = { required: COLORS.required, important: COLORS.important, optional: COLORS.optional }[marker.tier] || COLORS.subtext;
+  return (
+    <div style={styles.card}>
+      <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between" }}>
+        <h3 style={styles.h2}>{marker.label}{marker.unit ? <span style={{ fontSize: 11, color: COLORS.subtext, marginLeft: 4 }}>{marker.unit}</span> : null}</h3>
+        <TierBadge tier={marker.tier} />
+      </div>
+      {marker.normal && <p style={{ fontSize: 11, color: COLORS.subtext, margin: "2px 0 6px" }}>基準: {marker.normal}</p>}
+      <p style={styles.desc}>{marker.description}</p>
+      <div style={styles.optRow}>
+        {marker.options.map((opt, i) => (
+          <button key={i} style={styles.optBtn(value === i, tierColor)} onClick={() => onChange(value === i ? null : i)}>
+            {opt}
+          </button>
+        ))}
+        <button style={styles.optBtn(value === "skip", COLORS.subtext)} onClick={() => onChange(value === "skip" ? null : "skip")}>
+          — スキップ（検査未実施）
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function NextSteps({ result }) {
+  const { isType1, isType15, isType2 } = result;
+  let steps = [];
+  if (isType15) {
+    steps = ["空腹時インスリン・HbA1c・ケトン体の精密検査", "低糖質・断続的断食（IF）プロトコル開始", "hsCRP・ホモシステインの再検査（3か月後）", "神経内科または機能性医学クリニックへの紹介"];
+  } else if (isType1) {
+    steps = ["hsCRP・IL-6・TNF-αの詳細精査", "抗炎症食（地中海食/ケトジェニック）への移行", "腸内環境評価（便中カルプロテクチンなど）", "睡眠の質と睡眠時無呼吸の評価"];
+  } else if (isType2) {
+    steps = ["ビタミンD・性ホルモン・甲状腺ホルモンの精密検査", "神経栄養補充プロトコル（B12・葉酸・亜鉛）", "BDNF増加のための有酸素運動プログラム", "骨粗鬆症・心血管リスクの同時評価"];
+  } else {
+    steps = ["定期的な追跡検査（6〜12か月ごと）", "生活習慣の継続的な最適化（食事・運動・睡眠）", "リスク因子（APOE4・家族歴）の継続モニタリング"];
+  }
+  return (
+    <div style={styles.card}>
+      <h3 style={{ ...styles.h2, marginBottom: 10 }}>📋 推奨される次のステップ</h3>
+      {steps.map((s, i) => <div key={i} style={styles.nextStepItem}>{i+1}. {s}</div>)}
+    </div>
+  );
+}
+
+function ResultPanel({ result, onReset }) {
+  const { isType1, isType15, isType2, severity, confidence, missingRequired, insufficientData,
+    type1ScoreNorm, type2ScoreNorm, coverageAll } = result;
+
+  let typeLabel = "判定不能", typeDesc = "必須マーカーを入力してください。", typeColor = COLORS.subtext;
+  if (!insufficientData) {
+    if (isType15) { typeLabel = "Type 1.5（糖毒型）"; typeColor = COLORS.type15;
+      typeDesc = "インスリン抵抗性を伴う炎症型。糖毒性が神経炎症を増悪させています。代謝改善が優先です。"; }
+    else if (isType1) { typeLabel = "Type 1（炎症型）"; typeColor = COLORS.type1;
+      typeDesc = "全身性炎症マーカーが高値を示しています。炎症源の特定と抗炎症介入が必要です。"; }
+    else if (isType2) { typeLabel = "Type 2（萎縮型）"; typeColor = COLORS.type2;
+      typeDesc = "神経栄養因子・保護ホルモンの低下が認められます。栄養補充と神経再生プロトコルを推奨します。"; }
+    else { typeLabel = "明確な分類なし"; typeColor = COLORS.ok;
+      typeDesc = "現時点での炎症・萎縮マーカーは閾値以下です。予防的アプローチを継続してください。"; }
+  }
+
+  const severityMap = { high: ["高度異常", COLORS.ng], moderate: ["中等度異常", COLORS.warn], low: ["軽度/正常範囲", COLORS.ok], unknown: ["不明", COLORS.subtext] };
+  const [sevLabel, sevColor] = severityMap[severity] || severityMap.unknown;
+
+  return (
+    <div>
+      {insufficientData && (
+        <div style={styles.warnBox}>⚠ 必須マーカー（⭐）が未入力です。判定精度が大幅に低下しています。</div>
+      )}
+      {missingRequired && missingRequired.length > 0 && !insufficientData && (
+        <div style={styles.warnBox}>⚠ 未入力の必須項目: {missingRequired.join(" / ")}</div>
+      )}
+      <div style={styles.resultCard}>
+        <p style={{ fontSize: 12, color: COLORS.subtext, margin: 0 }}>診断タイプ</p>
+        <p style={styles.typeLabel(typeColor)}>{typeLabel}</p>
+        <p style={styles.typeDesc}>{typeDesc}</p>
+        <div style={{ display: "flex", gap: 16, flexWrap: "wrap", marginTop: 8 }}>
+          <div style={{ flex: 1 }}>
+            <p style={{ fontSize: 12, color: COLORS.subtext, margin: "0 0 4px" }}>炎症スコア（Type1/1.5）</p>
+            <div style={styles.scoreBar}><div style={styles.scoreFill(type1ScoreNorm, COLORS.type1)} /></div>
+            <p style={{ fontSize: 11, color: COLORS.subtext, margin: 0 }}>{type1ScoreNorm}%</p>
+          </div>
+          <div style={{ flex: 1 }}>
+            <p style={{ fontSize: 12, color: COLORS.subtext, margin: "0 0 4px" }}>萎縮スコア（Type2）</p>
+            <div style={styles.scoreBar}><div style={styles.scoreFill(type2ScoreNorm, COLORS.type2)} /></div>
+            <p style={{ fontSize: 11, color: COLORS.subtext, margin: 0 }}>{type2ScoreNorm}%</p>
+          </div>
+        </div>
+        <div style={{ display: "flex", gap: 12, marginTop: 12, flexWrap: "wrap" }}>
+          <div style={{ ...styles.card, flex: 1, margin: 0, padding: "10px 12px" }}>
+            <p style={{ fontSize: 11, color: COLORS.subtext, margin: "0 0 2px" }}>重症度</p>
+            <p style={{ fontSize: 15, fontWeight: 700, color: sevColor, margin: 0 }}>{sevLabel}</p>
+          </div>
+          <div style={{ ...styles.card, flex: 1, margin: 0, padding: "10px 12px" }}>
+            <p style={{ fontSize: 11, color: COLORS.subtext, margin: "0 0 2px" }}>判定信頼度</p>
+            <p style={{ fontSize: 15, fontWeight: 700, color: confidence >= 70 ? COLORS.ok : confidence >= 40 ? COLORS.warn : COLORS.ng, margin: 0 }}>{confidence}%</p>
+          </div>
+        </div>
+      </div>
+      <div style={{ ...styles.card, padding: "12px 16px" }}>
+        <p style={{ fontSize: 12, color: COLORS.subtext, margin: "0 0 8px" }}>入力カバレッジ</p>
+        <CoverageBar markers={MARKERS} answers={result.scores || {}} />
+      </div>
+      {!insufficientData && <NextSteps result={result} />}
+
+      {/* ── Task6追加: Type3判定表示 ── */}
+      {result.isType3 && (
+        <div style={{ ...styles.resultCard, borderColor: "#00b4a0", marginTop: 8 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
+            <span style={{ fontSize: 20 }}>🧫</span>
+            <span style={{ fontSize: 16, fontWeight: 700, color: "#00b4a0" }}>Type3（カビ毒型）の可能性</span>
+          </div>
+          <p style={{ fontSize: 12, color: COLORS.subtext, margin: "0 0 4px" }}>Type3スコア</p>
+          <div style={styles.scoreBar}><div style={styles.scoreFill(result.type3ScoreNorm, "#00b4a0")} /></div>
+          <p style={{ fontSize: 11, color: COLORS.subtext, margin: "0 0 10px" }}>{result.type3ScoreNorm}%</p>
+          <p style={{ fontSize: 13, color: COLORS.subtext, marginBottom: 10, lineHeight: 1.6 }}>
+            CIRS関連マーカーが陽性を示しています。カビ毒・水損傷建物（WDB）曝露の可能性を検討してください。
+          </p>
+          <div style={{ borderTop: "1px solid #1e2d40", paddingTop: 10 }}>
+            <p style={{ fontSize: 12, fontWeight: 700, color: "#00b4a0", margin: "0 0 6px" }}>推奨される次のステップ</p>
+            {["環境調査（自宅・職場のカビ・水損傷確認）", "ERMI検査またはHERP A SCOPE検査", "CIRSに詳しい医師への相談", "VisualContrastSensitivity（VCS）テスト"].map((s, i) =>
+              <div key={i} style={styles.nextStepItem}>{i+1}. {s}</div>
+            )}
+          </div>
+        </div>
+      )}
+      {!result.isType3 && result.type3Score > 0 && !insufficientData && (
+        <div style={{ ...styles.card, borderColor: "rgba(0,180,160,0.3)", fontSize: 13, color: COLORS.subtext }}>
+          🧫 Type3マーカーの一部に軽度の変動がみられます。専門医への相談を検討してください。
+        </div>
+      )}
+      <button style={{ ...styles.nextBtn, background: "#1e2d40", color: COLORS.text }} onClick={onReset}>
+        🔄 最初からやり直す
+      </button>
+    </div>
+  );
+}
+
+// ============================================================
+// APP（Task3: 5ステップ3層UI + Task5: optional折りたたみ）
+// ============================================================
+function App() {
+  const [step, setStep] = useState(0);
+  const [patientAge, setPatientAge] = useState("");
+  const [apoe4, setApoe4] = useState("不明");
+  const [onsetSpeed, setOnsetSpeed] = useState("不明");
+  const [answers, setAnswers] = useState({});
+  const [result, setResult] = useState(null);
+  // ── Task5追加: Step3 optional折りたたみ制御 ──
+  const [optionalExpanded, setOptionalExpanded] = useState(false);
+
+  const TOTAL_STEPS = 6; // Task6: Type3ステップ追加
+
+  function skipAll(tier) {
+    const targets = MARKERS.filter(m => m.tier === tier);
+    setAnswers(prev => {
+      const next = { ...prev };
+      targets.forEach(m => { next[m.id] = "skip"; });
+      return next;
+    });
+  }
+
+  function handleNext() {
+    if (step === TOTAL_STEPS - 2) {
+      const r = judgeInflammation(answers, patientAge, apoe4);
+      setResult(r);
+    }
+    setStep(s => s + 1);
+  }
+
+  function handleReset() {
+    setStep(0); setAnswers({}); setResult(null);
+    setPatientAge(""); setApoe4("不明"); setOnsetSpeed("不明");
+    setOptionalExpanded(false);
+  }
+
+  const stepLabels = ["基本", "必須", "重要", "補助", "Type3", "結果"];
+
+  // ── Task6追加: Type3一括スキップ ──
+  function skipAll_type3() {
+    setAnswers(prev => {
+      const next = { ...prev };
+      MARKERS_TYPE3.forEach(m => { next[m.id] = "skip"; });
+      return next;
+    });
+  }
+
+  return (
+    <div style={{ background: COLORS.bg, minHeight: "100vh" }}>
+      {/* ── Header ── */}
+      <header style={styles.header}>
+        <div style={styles.wrap}>
+          <p style={styles.headerTitle}>🧬 ReCODE Screener <span style={{ fontSize: 11, fontWeight: 400, color: COLORS.subtext }}>ver6</span></p>
+          <p style={styles.headerSub}>ReCODE法 炎症型/萎縮型 診断補助ツール</p>
+          <div style={styles.stepBar}>
+            {stepLabels.map((label, i) => (
+              <div key={i} style={{ flex: 1, textAlign: "center" }}>
+                <div style={styles.stepDot(i === step, i < step)} />
+                <p style={{ fontSize: 9, color: i === step ? COLORS.accent : COLORS.subtext, margin: "3px 0 0" }}>{label}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      </header>
+
+      {/* ── Main ── */}
+      <main style={styles.main}>
+        <div style={styles.wrap}>
+
+          {/* Step 0: 基本情報 */}
+          {step === 0 && (
+            <div>
+              <StepHeader icon="📋" title="基本情報入力" subtitle="患者の基本情報を入力してください" color={COLORS.accent} />
+              <div style={styles.card}>
+                <p style={styles.label}>年齢</p>
+                <input style={styles.inputField} type="number" placeholder="例: 68"
+                  value={patientAge} onChange={e => setPatientAge(e.target.value)} />
+              </div>
+              <div style={styles.card}>
+                <p style={styles.label}>APOE4遺伝子型</p>
+                <select style={styles.selectField} value={apoe4} onChange={e => setApoe4(e.target.value)}>
+                  {["不明", "なし (ε3/ε3)", "1コピー (ε3/ε4)", "2コピー (ε4/ε4)"].map(v => <option key={v}>{v}</option>)}
+                </select>
+              </div>
+              <div style={styles.card}>
+                <p style={styles.label}>発症速度</p>
+                <select style={styles.selectField} value={onsetSpeed} onChange={e => setOnsetSpeed(e.target.value)}>
+                  {["不明", "急激（数ヶ月）", "緩徐（年単位）"].map(v => <option key={v}>{v}</option>)}
+                </select>
+              </div>
+              <button style={styles.nextBtn} onClick={handleNext}>次へ → 必須マーカー入力</button>
+            </div>
+          )}
+
+          {/* Step 1: 必須マーカー（required） */}
+          {step === 1 && (
+            <div>
+              <StepHeader icon="⭐" title="必須マーカー入力" subtitle="判定の根幹となる項目です。できる限り入力してください。" color={COLORS.required} />
+              <CoverageBar markers={MARKERS_REQUIRED} answers={answers} />
+              {MARKERS_REQUIRED.map(m => (
+                <MarkerCard key={m.id} marker={m} value={answers[m.id]}
+                  onChange={v => setAnswers(a => ({ ...a, [m.id]: v }))} />
+              ))}
+              <button style={styles.nextBtn} onClick={handleNext}>次へ → 重要マーカー入力</button>
+              <button style={styles.backBtn} onClick={() => setStep(s => s - 1)}>← 戻る</button>
+            </div>
+          )}
+
+          {/* Step 2: 重要マーカー（important） */}
+          {step === 2 && (
+            <div>
+              <StepHeader icon="🔶" title="重要マーカー入力" subtitle="精度向上に貢献します。個別にスキップも可能です。" color={COLORS.important} />
+              <CoverageBar markers={MARKERS_IMPORTANT} answers={answers} />
+              {MARKERS_IMPORTANT.map(m => (
+                <MarkerCard key={m.id} marker={m} value={answers[m.id]}
+                  onChange={v => setAnswers(a => ({ ...a, [m.id]: v }))} />
+              ))}
+              <button style={styles.skipAllBtn} onClick={() => skipAll('important')}>▷ 重要マーカーをすべてスキップ</button>
+              <button style={styles.nextBtn} onClick={handleNext}>次へ → 補助マーカー入力</button>
+              <button style={styles.backBtn} onClick={() => setStep(s => s - 1)}>← 戻る</button>
+            </div>
+          )}
+
+          {/* Step 3: 補助マーカー（optional）── Task5: 折りたたみアコーディオン ── */}
+          {step === 3 && (
+            <div>
+              <StepHeader icon="▽" title="補助マーカー入力" subtitle="任意入力 — 低重要度の補助指標です。スキップしても判定に影響しません。" color={COLORS.optional} />
+
+              {!optionalExpanded ? (
+                // 折りたたみ状態
+                <div style={styles.accordionCollapsed}>
+                  <p style={styles.accordionHint}>
+                    補助マーカー（{MARKERS_OPTIONAL.length}件）は非表示です。<br />
+                    入力しない場合はそのまま「次へ」を押してください。
+                  </p>
+                  <button style={styles.accordionExpandBtn} onClick={() => setOptionalExpanded(true)}>
+                    ▼ 補助マーカーを確認する
+                  </button>
+                </div>
+              ) : (
+                // 展開状態
+                <div>
+                  <CoverageBar markers={MARKERS_OPTIONAL} answers={answers} />
+                  {MARKERS_OPTIONAL.map(m => (
+                    <MarkerCard key={m.id} marker={m} value={answers[m.id]}
+                      onChange={v => setAnswers(a => ({ ...a, [m.id]: v }))} />
+                  ))}
+                  <button style={styles.skipAllBtn} onClick={() => { skipAll('optional'); setOptionalExpanded(false); }}>
+                    ▷ 補助マーカーをすべてスキップ
+                  </button>
+                  <button style={styles.accordionCollapseBtn} onClick={() => setOptionalExpanded(false)}>
+                    ▲ 折りたたむ
+                  </button>
+                </div>
+              )}
+
+              <button style={styles.nextBtn} onClick={handleNext}>次へ → 判定結果を見る</button>
+              <button style={styles.backBtn} onClick={() => setStep(s => s - 1)}>← 戻る</button>
+            </div>
+          )}
+
+          {/* Step 4: Type3マーカー（Task6追加） */}
+          {step === 4 && (
+            <div>
+              <StepHeader icon="🧫" title="Type3マーカー入力" subtitle="カビ毒型（CIRS）の検査値です。未検査の場合はすべてスキップしてください。" color={COLORS.type3} />
+              <div style={styles.accordionCollapsed}>
+                <p style={styles.accordionHint}>
+                  Type3マーカー（{MARKERS_TYPE3.length}件）は専門検査です。<br />
+                  未検査の場合はそのまま「次へ」を押してください。
+                </p>
+              </div>
+              <CoverageBar markers={MARKERS_TYPE3} answers={answers} />
+              {MARKERS_TYPE3.map(m => (
+                <MarkerCard key={m.id} marker={m} value={answers[m.id]}
+                  onChange={v => setAnswers(a => ({ ...a, [m.id]: v }))} />
+              ))}
+              <button style={styles.skipAllBtn} onClick={skipAll_type3}>▷ Type3マーカーをすべてスキップ</button>
+              <button style={styles.nextBtn} onClick={handleNext}>次へ → 判定結果を見る</button>
+              <button style={styles.backBtn} onClick={() => setStep(s => s - 1)}>← 戻る</button>
+            </div>
+          )}
+
+          {/* Step 5: 結果 */}
+          {step === 5 && result && (
+            <div>
+              <StepHeader icon="📊" title="判定結果" subtitle="ReCODE法に基づく補助診断結果です" color={COLORS.accent} />
+              <ResultPanel result={result} onReset={handleReset} />
+            </div>
+          )}
+        </div>
+      </main>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+</script>
+</body>
+</html>
